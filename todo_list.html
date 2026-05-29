@@ -135,6 +135,9 @@
   .tag-repeat{background:var(--purple-bg);color:var(--purple-text);border-color:transparent}
   .item-del-btn{background:transparent;border:none;cursor:pointer;color:var(--text3);font-size:17px;line-height:1;padding:2px 4px;border-radius:4px;flex-shrink:0;transition:color .12s,background .12s}
   .item-del-btn:hover{color:#c0392b;background:var(--red-bg)}
+  .item-edit-btn{background:transparent;border:none;cursor:pointer;color:var(--text3);font-size:14px;line-height:1;padding:2px 4px;border-radius:4px;flex-shrink:0;transition:color .12s,background .12s}
+  .item-edit-btn:hover{color:var(--blue);background:var(--blue-bg)}
+  .editing-banner{background:var(--amber-bg);color:var(--amber-text);font-size:12px;font-weight:600;padding:6px 10px;border-radius:var(--radius-sm);margin-bottom:10px;display:none;text-align:center}
   .empty-state{text-align:center;padding:40px 20px;color:var(--text3)}
   .empty-state .empty-icon{font-size:32px;margin-bottom:10px}
 
@@ -241,9 +244,11 @@
         </div>
 
         <div id="form-error" style="color:#c0392b;font-size:12px;margin-top:8px;display:none">ToDoタイトルを入力または選択してください</div>
+        <div id="editing-banner" class="editing-banner">✏️ 編集モード — 変更後「更新する」を押してください</div>
         <div class="btn-row">
-          <button class="btn btn-primary" onclick="addTodo()">追加する</button>
-          <button class="btn btn-ghost" onclick="clearForm()">クリア</button>
+          <button class="btn btn-primary" id="add-btn" onclick="addTodo()">追加する</button>
+          <button class="btn btn-ghost" id="cancel-edit-btn" onclick="cancelEdit()" style="display:none;color:var(--amber-text)">編集キャンセル</button>
+          <button class="btn btn-ghost" id="clear-btn" onclick="clearForm()">クリア</button>
         </div>
       </div>
     </div>
@@ -346,6 +351,7 @@
 const STORAGE_KEY='biz_todo_v2';
 const CAT_KEY='biz_todo_cats_v2';
 const TPL_KEY='biz_todo_templates_v1';
+const BACKUP_KEY='biz_todo_lastbackup_v1';
 
 const DEFAULT_CATS=['解約申請','解約阻止','上司確認','システム確認','電話','メール','先方の確認待ち','経費精算','社内'];
 const AUTO_SUBTASKS=[
@@ -364,7 +370,7 @@ const PRIORITY_ORDER={high:0,mid:1,low:2};
 const PRIORITY_LABEL={high:'優先：高',mid:'優先：中',low:'優先：低'};
 const REPEAT_LABEL={weekly:'毎週',monthly:'毎月'};
 
-let todos=[],cats=[],templates=[],filter='ALL',stage='active',nextId=1,tplNextId=1,sortByCount=false;
+let todos=[],cats=[],templates=[],filter='ALL',stage='active',nextId=1,tplNextId=1,sortByCount=false,editingId=null;
 
 /* ─── 永続化 ─── */
 function load(){
@@ -509,8 +515,9 @@ function applyTemplate(id){
   showToast(`「${tmpl.name}」から${tmpl.tasks.length}件のタスクを追加しました`);
 }
 
-/* ─── タスク追加 ─── */
+/* ─── タスク追加・更新 ─── */
 function addTodo(){
+  if(editingId!==null){updateTodo();return;}
   const selVal=document.getElementById('inp-cat').value;
   const cat=selVal==='__custom__'?document.getElementById('inp-cat-custom').value.trim():selVal;
   const err=document.getElementById('form-error');
@@ -530,6 +537,61 @@ function addTodo(){
     });
   }
   save();clearForm();render();
+}
+function editTodo(id){
+  const t=todos.find(x=>x.id===id);
+  if(!t)return;
+  editingId=id;
+  // フォームに現在の値をセット
+  const cat=t.cat||'';
+  if(cats.includes(cat)){
+    document.getElementById('inp-cat').value=cat;
+    document.getElementById('inp-cat-custom').style.display='none';
+  } else {
+    document.getElementById('inp-cat').value='__custom__';
+    document.getElementById('inp-cat-custom').style.display='';
+    document.getElementById('inp-cat-custom').value=cat;
+  }
+  document.getElementById('inp-task').value=t.task||'';
+  document.getElementById('inp-company').value=t.company||'';
+  document.getElementById('inp-person').value=t.person||'';
+  document.getElementById('inp-priority').value=t.priority||'mid';
+  document.getElementById('inp-due').value=t.due||'';
+  document.getElementById('inp-repeat').value=t.repeat||'';
+  // ボタン切替
+  document.getElementById('add-btn').textContent='更新する';
+  document.getElementById('cancel-edit-btn').style.display='';
+  document.getElementById('clear-btn').style.display='none';
+  document.getElementById('editing-banner').style.display='';
+  document.getElementById('auto-preview').style.display='none';
+  document.querySelector('.form-col').scrollIntoView({behavior:'smooth',block:'start'});
+  showToast('✏️ 編集モードになりました');
+}
+function updateTodo(){
+  const t=todos.find(x=>x.id===editingId);
+  if(!t){cancelEdit();return;}
+  const selVal=document.getElementById('inp-cat').value;
+  const cat=selVal==='__custom__'?document.getElementById('inp-cat-custom').value.trim():selVal;
+  const err=document.getElementById('form-error');
+  if(!cat){err.style.display='';return;}
+  err.style.display='none';
+  t.title=cat;t.cat=cat;
+  t.task=document.getElementById('inp-task').value.trim();
+  t.company=document.getElementById('inp-company').value.trim();
+  t.person=document.getElementById('inp-person').value.trim();
+  t.priority=document.getElementById('inp-priority').value;
+  t.due=document.getElementById('inp-due').value;
+  t.repeat=document.getElementById('inp-repeat').value;
+  save();cancelEdit();render();
+  showToast('✅ タスクを更新しました');
+}
+function cancelEdit(){
+  editingId=null;
+  document.getElementById('add-btn').textContent='追加する';
+  document.getElementById('cancel-edit-btn').style.display='none';
+  document.getElementById('clear-btn').style.display='';
+  document.getElementById('editing-banner').style.display='none';
+  clearForm();
 }
 function clearForm(){
   ['inp-company','inp-person','inp-task','inp-due','inp-cat-custom'].forEach(id=>document.getElementById(id).value='');
@@ -708,7 +770,10 @@ function render(){
           </div>
           ${actionArea}
         </div>
-        <button class="item-del-btn" onclick="deleteTodo(${t.id})" title="削除">×</button>
+        <div style="display:flex;flex-direction:column;gap:2px;flex-shrink:0">
+          <button class="item-edit-btn" onclick="editTodo(${t.id})" title="編集">✏️</button>
+          <button class="item-del-btn" onclick="deleteTodo(${t.id})" title="削除">×</button>
+        </div>
       </div>`;
 
     const childrenHtml=children.length?`
@@ -754,6 +819,25 @@ function importData(e){
   reader.readAsText(file);e.target.value='';
 }
 
+/* ─── 自動バックアップ ─── */
+function autoBackup(){
+  if(!todos.length)return;
+  const last=localStorage.getItem(BACKUP_KEY);
+  const now=Date.now();
+  if(last&&now-parseInt(last)<24*60*60*1000)return; // 24時間以内はスキップ
+  const data={todos,cats,templates,nextId,tplNextId,exportedAt:new Date().toISOString()};
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  const d=new Date();
+  a.href=url;
+  a.download=`todo_auto_backup_${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  localStorage.setItem(BACKUP_KEY,String(now));
+  showToast('💾 自動バックアップを保存しました');
+}
+
 /* ─── 診断・復旧 ─── */
 function diagStorage(){
   const raw=localStorage.getItem(STORAGE_KEY);
@@ -774,6 +858,7 @@ load();
 populateCatSelect();
 renderTemplateBtns();
 render();
+setTimeout(autoBackup, 1500); // ページ読込後1.5秒後に自動バックアップ確認
 </script>
 </body>
 </html>
