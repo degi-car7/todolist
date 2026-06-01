@@ -168,6 +168,12 @@
   .tpl-task-remove{background:transparent;border:none;cursor:pointer;color:var(--text3);font-size:16px;flex-shrink:0}
   .tpl-task-remove:hover{color:#c0392b}
 
+  /* 同期ステータス */
+  .sync-status{font-size:12px;padding:4px 10px;border-radius:99px;font-weight:500;transition:all .3s}
+  .sync-status.synced{background:var(--green-bg);color:var(--green)}
+  .sync-status.pending{background:var(--amber-bg);color:var(--amber-text)}
+  .sync-status.error{background:var(--red-bg);color:var(--red-text)}
+  .sync-status.notoken{background:var(--surface2);color:var(--text3)}
   /* トースト */
   .toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%) translateY(20px);background:#1a1a18;color:#fff;padding:10px 20px;border-radius:99px;font-size:13px;opacity:0;transition:opacity .3s,transform .3s;pointer-events:none;z-index:9999;white-space:nowrap}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
@@ -180,6 +186,7 @@
 
 <div class="app-header">
   <div class="app-title">📋 業務 ToDo <span id="total-label">未完了 0件</span></div>
+  <span class="sync-status notoken" id="sync-status">☁️ 未設定</span>
 </div>
 
 <div class="tabs">
@@ -289,6 +296,23 @@
 
 <!-- ===== 設定 ===== -->
 <div id="panel-settings" style="display:none">
+  <div class="settings-card" style="border:2px solid rgba(24,95,165,.3)">
+    <div class="section-title">☁️ GitHub 自動同期設定</div>
+    <p style="font-size:13px;color:var(--text2);line-height:1.7;margin-bottom:12px">
+      設定すると、どのURL・デバイスからアクセスしてもデータが自動で同期されます。<br>
+      <strong>手順：</strong> <a href="https://github.com/settings/tokens/new?scopes=repo&description=todo-sync" target="_blank" style="color:var(--blue)">GitHubトークンを発行 ↗</a>（Repositoryの「Contents」に読み書き権限が必要）
+    </p>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <input type="password" id="inp-github-token" placeholder="ghp_xxxxxxxxxxxxxxxxxxxx" style="flex:1;min-width:200px;padding:8px 12px;border:1px solid var(--border2);border-radius:var(--radius-sm);font-size:13px;font-family:inherit;outline:none;background:var(--surface);color:var(--text)">
+      <button class="btn btn-primary" onclick="saveGithubToken()" style="white-space:nowrap">トークンを保存</button>
+      <button class="btn btn-ghost" onclick="clearGithubToken()" style="white-space:nowrap;color:#c0392b">解除</button>
+    </div>
+    <div id="token-status" style="font-size:12px;color:var(--text2);margin-top:8px"></div>
+    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-ghost btn-sm" onclick="forceSyncToGithub()">⬆ 今すぐGitHubに保存</button>
+      <button class="btn btn-ghost btn-sm" onclick="forceSyncFromGithub()">⬇ GitHubから読み込む</button>
+    </div>
+  </div>
   <div class="settings-card">
     <div class="section-title">📋 テンプレート管理</div>
     <p style="font-size:13px;color:var(--text2);margin-bottom:12px">毎回同じ作業をまとめて登録。ボタン1つで一括追加できます。</p>
@@ -352,6 +376,10 @@ const STORAGE_KEY='biz_todo_v2';
 const CAT_KEY='biz_todo_cats_v2';
 const TPL_KEY='biz_todo_templates_v1';
 const BACKUP_KEY='biz_todo_lastbackup_v1';
+const GH_TOKEN_KEY='biz_todo_gh_token';
+const GH_OWNER='degi-car7';
+const GH_REPO='todolist';
+const GH_FILE='todo_data.json';
 
 const DEFAULT_CATS=['解約申請','解約阻止','上司確認','システム確認','電話','メール','先方の確認待ち','経費精算','社内'];
 const AUTO_SUBTASKS=[
@@ -371,6 +399,7 @@ const PRIORITY_LABEL={high:'優先：高',mid:'優先：中',low:'優先：低'}
 const REPEAT_LABEL={weekly:'毎週',monthly:'毎月'};
 
 let todos=[],cats=[],templates=[],filter='ALL',stage='active',nextId=1,tplNextId=1,sortByCount=false,editingId=null;
+let ghToken='',ghSha=null,ghSaveTimer=null;
 
 /* ─── 永続化 ─── */
 function load(){
@@ -382,6 +411,98 @@ function save(){
   localStorage.setItem(STORAGE_KEY,JSON.stringify({todos,nextId}));
   localStorage.setItem(CAT_KEY,JSON.stringify(cats));
   localStorage.setItem(TPL_KEY,JSON.stringify({templates,nextId:tplNextId}));
+  if(ghToken)scheduleGhSave();
+}
+
+/* ─── GitHub 同期 ─── */
+function setSyncStatus(s){
+  const el=document.getElementById('sync-status');
+  if(!el)return;
+  const map={synced:{cls:'synced',txt:'☁️ 同期済み'},pending:{cls:'pending',txt:'⏳ 保存中...'},error:{cls:'error',txt:'❌ 同期エラー'},notoken:{cls:'notoken',txt:'☁️ 未設定'}};
+  const m=map[s]||map.notoken;
+  el.className='sync-status '+m.cls;el.textContent=m.txt;
+}
+function scheduleGhSave(){
+  setSyncStatus('pending');
+  clearTimeout(ghSaveTimer);
+  ghSaveTimer=setTimeout(()=>{
+    const data={todos,cats,templates,nextId,tplNextId,savedAt:new Date().toISOString()};
+    ghPutFile(data);
+  },2000);
+}
+async function ghPutFile(data){
+  if(!ghToken)return;
+  try{
+    const headers={'Authorization':'token '+ghToken,'Content-Type':'application/json','Accept':'application/vnd.github.v3+json'};
+    if(!ghSha){
+      const r=await fetch(`https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${GH_FILE}`,{headers});
+      if(r.ok){const d=await r.json();ghSha=d.sha;}
+    }
+    const content=btoa(unescape(encodeURIComponent(JSON.stringify(data,null,2))));
+    const body={message:'Auto-save todo data',content,...(ghSha?{sha:ghSha}:{})};
+    const r=await fetch(`https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${GH_FILE}`,{method:'PUT',headers,body:JSON.stringify(body)});
+    if(r.ok){const d=await r.json();ghSha=d.content.sha;setSyncStatus('synced');}
+    else{setSyncStatus('error');console.error('GitHub save error',r.status);}
+  }catch(e){setSyncStatus('error');console.error(e);}
+}
+async function ghGetFile(){
+  try{
+    const url=`https://raw.githubusercontent.com/${GH_OWNER}/${GH_REPO}/main/${GH_FILE}?t=${Date.now()}`;
+    const r=await fetch(url,{cache:'no-store'});
+    if(r.ok)return await r.json();
+  }catch(e){}
+  return null;
+}
+function saveGithubToken(){
+  const v=document.getElementById('inp-github-token').value.trim();
+  if(!v){alert('トークンを入力してください');return;}
+  ghToken=v;ghSha=null;
+  localStorage.setItem(GH_TOKEN_KEY,ghToken);
+  document.getElementById('token-status').textContent='✅ トークンが保存されました';
+  setSyncStatus('pending');
+  scheduleGhSave();
+  showToast('✅ GitHub連携を設定しました');
+}
+function clearGithubToken(){
+  if(!confirm('GitHub連携を解除しますか？'))return;
+  ghToken='';ghSha=null;
+  localStorage.removeItem(GH_TOKEN_KEY);
+  document.getElementById('inp-github-token').value='';
+  document.getElementById('token-status').textContent='';
+  setSyncStatus('notoken');
+  showToast('GitHub連携を解除しました');
+}
+async function forceSyncToGithub(){
+  if(!ghToken){alert('先にGitHubトークンを設定してください');return;}
+  ghSha=null;
+  const data={todos,cats,templates,nextId,tplNextId,savedAt:new Date().toISOString()};
+  showToast('⬆ GitHubに保存中...');
+  await ghPutFile(data);
+  showToast('✅ GitHubに保存しました');
+}
+async function forceSyncFromGithub(){
+  showToast('⬇ GitHubから読み込み中...');
+  const d=await ghGetFile();
+  if(!d){showToast('❌ データが見つかりませんでした');return;}
+  if(!confirm(`GitHubのデータ（${(d.todos||[]).filter(x=>!x.parentId).length}件）を読み込みます。現在のデータは上書きされます。`))return;
+  applyGhData(d);
+  showToast('✅ GitHubから読み込みました');
+}
+function applyGhData(d){
+  todos=d.todos||[];cats=d.cats||[...DEFAULT_CATS];
+  templates=d.templates||[];nextId=d.nextId||1;tplNextId=d.tplNextId||1;
+  localStorage.setItem(STORAGE_KEY,JSON.stringify({todos,nextId}));
+  localStorage.setItem(CAT_KEY,JSON.stringify(cats));
+  localStorage.setItem(TPL_KEY,JSON.stringify({templates,nextId:tplNextId}));
+  populateCatSelect();renderTemplateBtns();render();
+  setSyncStatus('synced');
+}
+function renderGhTokenStatus(){
+  const el=document.getElementById('inp-github-token');
+  const st=document.getElementById('token-status');
+  if(!el||!st)return;
+  if(ghToken){el.value=ghToken;st.textContent='✅ トークン設定済み（同期有効）';}
+  else{st.textContent='未設定（設定するとどのURLからでもデータが同期されます）';}
 }
 
 /* ─── ユーティリティ ─── */
@@ -401,7 +522,7 @@ function showTab(t){
     document.getElementById('panel-'+p).style.display=p===t?'':'none';
     document.getElementById('tab-'+p).classList.toggle('active',p===t);
   });
-  if(t==='settings'){renderCatMgr();renderTplMgr();}
+  if(t==='settings'){renderCatMgr();renderTplMgr();renderGhTokenStatus();}
 }
 
 /* ─── ステージ ─── */
@@ -854,11 +975,25 @@ function showAllTasks(){
 }
 
 /* ─── 初期化 ─── */
-load();
-populateCatSelect();
-renderTemplateBtns();
-render();
-setTimeout(autoBackup, 1500); // ページ読込後1.5秒後に自動バックアップ確認
+(async function init(){
+  load(); // まずlocalStorageから読む（即時表示）
+  ghToken=localStorage.getItem(GH_TOKEN_KEY)||'';
+  if(ghToken){setSyncStatus('pending');}else{setSyncStatus('notoken');}
+  populateCatSelect();renderTemplateBtns();render();
+  // GitHubからデータを読み込んでローカルより新しければ上書き
+  if(ghToken){
+    const d=await ghGetFile();
+    if(d&&d.todos){
+      const ghLatest=Math.max(...(d.todos.map(t=>t.created||0)),0);
+      const localLatest=Math.max(...(todos.map(t=>t.created||0)),0);
+      if(d.todos.length>0&&(ghLatest>localLatest||todos.length===0)){
+        applyGhData(d);
+        showToast('☁️ GitHubからデータを読み込みました');
+      }else{setSyncStatus('synced');}
+    }else{setSyncStatus('synced');}
+  }
+  setTimeout(autoBackup,1500);
+})();
 </script>
 </body>
 </html>
