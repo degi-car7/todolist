@@ -179,6 +179,50 @@
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 
   @media(max-width:700px){.main-layout{grid-template-columns:1fr}.form-col{position:static}}
+
+  /* ===== スマホ専用スタイル ===== */
+  /* FAB（追加ボタン） */
+  .fab{display:none;position:fixed;bottom:24px;right:20px;width:56px;height:56px;border-radius:50%;background:var(--blue);color:#fff;font-size:28px;border:none;cursor:pointer;box-shadow:0 4px 16px rgba(24,95,165,.45);z-index:200;align-items:center;justify-content:center;transition:transform .15s,box-shadow .15s}
+  .fab:active{transform:scale(.93);box-shadow:0 2px 8px rgba(24,95,165,.4)}
+  /* ボトムシート */
+  .bottom-sheet-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:300;opacity:0;transition:opacity .25s}
+  .bottom-sheet-overlay.open{opacity:1}
+  .bottom-sheet{position:fixed;bottom:0;left:0;right:0;background:var(--surface);border-radius:20px 20px 0 0;padding:20px 16px 32px;z-index:301;transform:translateY(100%);transition:transform .3s cubic-bezier(.32,.72,0,1);max-height:90vh;overflow-y:auto}
+  .bottom-sheet.open{transform:translateY(0)}
+  .bottom-sheet-handle{width:40px;height:4px;background:var(--border2);border-radius:99px;margin:0 auto 16px}
+  .bottom-sheet-title{font-size:16px;font-weight:600;margin-bottom:14px;text-align:center}
+
+  @media(max-width:700px){
+    .app{padding:16px 12px 80px}
+    /* ヘッダー */
+    .app-title{font-size:17px}
+    /* フォームカラムをPCのみ表示（スマホはボトムシート） */
+    .form-col{display:none}
+    /* FAB表示 */
+    .fab{display:flex}
+    /* タブ */
+    .stage-tabs{gap:0;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+    .stage-tabs::-webkit-scrollbar{display:none}
+    .stage-tab{font-size:12px;padding:8px 12px;white-space:nowrap;flex-shrink:0}
+    /* ツールバー */
+    .toolbar{gap:4px;padding:8px 10px}
+    .chip{font-size:11px;padding:3px 8px}
+    .toolbar-right{flex-direction:row;gap:6px}
+    .sort-select{font-size:11px}
+    /* タスクアイテム */
+    .todo-item{padding:10px 10px}
+    .check-btn{width:24px;height:24px;flex-shrink:0}
+    .todo-task{font-size:14px}
+    .genie-action-btn{font-size:12px;padding:5px 12px}
+    /* 統計カード */
+    .stat-card{padding:6px 8px}
+    .stat-num{font-size:16px}
+    .stat-label{font-size:10px}
+    /* テンプレートバー */
+    .template-bar{overflow-x:auto;flex-wrap:nowrap;-webkit-overflow-scrolling:touch}
+    /* トースト位置（FABと被らない） */
+    .toast{bottom:90px}
+  }
 </style>
 </head>
 <body>
@@ -369,6 +413,19 @@
 </div>
 
 </div>
+
+<!-- FAB（スマホ用追加ボタン） -->
+<button class="fab" id="fab" onclick="openBottomSheet()" aria-label="タスクを追加">＋</button>
+
+<!-- ボトムシート（スマホ用フォーム） -->
+<div class="bottom-sheet-overlay" id="bs-overlay" onclick="closeBottomSheet()"></div>
+<div class="bottom-sheet" id="bottom-sheet">
+  <div class="bottom-sheet-handle"></div>
+  <div class="bottom-sheet-title" id="bs-title">＋ タスクを追加</div>
+  <!-- フォーム内容はJSで動的にコピー -->
+  <div id="bs-form-content"></div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -685,6 +742,7 @@ function editTodo(id){
   document.getElementById('clear-btn').style.display='none';
   document.getElementById('editing-banner').style.display='';
   document.getElementById('auto-preview').style.display='none';
+  if(window.innerWidth<=700){openBottomSheet(true);return;}
   document.querySelector('.form-col').scrollIntoView({behavior:'smooth',block:'start'});
   showToast('✏️ 編集モードになりました');
 }
@@ -938,6 +996,107 @@ function importData(e){
     }catch(err){alert('読み込みに失敗しました。正しいJSONファイルを選択してください。');}
   };
   reader.readAsText(file);e.target.value='';
+}
+
+/* ─── スマホ：ボトムシート ─── */
+function openBottomSheet(editMode){
+  // PCでは通常フォームにフォーカスするだけ
+  if(window.innerWidth>700){document.querySelector('.form-col').scrollIntoView({behavior:'smooth'});return;}
+  // スマホ：ボトムシートにフォームをコピー
+  const src=document.querySelector('.card');
+  const cont=document.getElementById('bs-form-content');
+  cont.innerHTML='';
+  // フォームフィールドをシンプルにレンダリング
+  cont.innerHTML=`
+    <div class="form-group">
+      <label>ToDoタイトル <span style="color:#c0392b">*</span></label>
+      <select id="bs-cat" onchange="bsOnCatChange()" style="width:100%;padding:10px 11px;border:1px solid var(--border2);border-radius:var(--radius-sm);font-size:14px;font-family:inherit;background:var(--surface);color:var(--text);appearance:none;-webkit-appearance:none"></select>
+      <input type="text" id="bs-cat-custom" placeholder="タイトルを入力..." style="margin-top:8px;display:none;width:100%;padding:10px 11px;border:1px solid var(--border2);border-radius:var(--radius-sm);font-size:14px;font-family:inherit">
+    </div>
+    <div class="form-group">
+      <label>やること（メモ）</label>
+      <textarea id="bs-task" placeholder="詳細・メモ..." style="width:100%;padding:10px;border:1px solid var(--border2);border-radius:var(--radius-sm);font-size:14px;font-family:inherit;min-height:60px;resize:vertical"></textarea>
+    </div>
+    <div class="form-group">
+      <label>会社名</label>
+      <input type="text" id="bs-company" placeholder="例：株式会社○○" style="width:100%;padding:10px;border:1px solid var(--border2);border-radius:var(--radius-sm);font-size:14px;font-family:inherit">
+    </div>
+    <div class="form-group">
+      <label>先方担当者名</label>
+      <input type="text" id="bs-person" placeholder="例：山田様" style="width:100%;padding:10px;border:1px solid var(--border2);border-radius:var(--radius-sm);font-size:14px;font-family:inherit">
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+      <div class="form-group" style="margin-bottom:0">
+        <label>優先度</label>
+        <select id="bs-priority" style="width:100%;padding:10px;border:1px solid var(--border2);border-radius:var(--radius-sm);font-size:14px;font-family:inherit;background:var(--surface);color:var(--text);appearance:none;-webkit-appearance:none">
+          <option value="high">🔴 高</option>
+          <option value="mid" selected>🟡 中</option>
+          <option value="low">⚪ 低</option>
+        </select>
+      </div>
+      <div class="form-group" style="margin-bottom:0">
+        <label>期日</label>
+        <input type="date" id="bs-due" style="width:100%;padding:10px;border:1px solid var(--border2);border-radius:var(--radius-sm);font-size:14px;font-family:inherit">
+      </div>
+    </div>
+    <div id="bs-error" style="color:#c0392b;font-size:12px;margin-bottom:8px;display:none">ToDoタイトルを選択してください</div>
+    <button onclick="bsAddTodo()" style="width:100%;padding:14px;background:var(--blue);color:#fff;border:none;border-radius:var(--radius-sm);font-size:15px;font-weight:600;font-family:inherit;cursor:pointer;margin-top:4px">${editMode?'更新する':'追加する'}</button>
+  `;
+  // カテゴリ選択肢を入れる
+  const sel=document.getElementById('bs-cat');
+  sel.innerHTML=cats.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')+`<option value="__custom__">その他（直接入力）</option>`;
+  // 編集モードなら値をセット
+  if(editMode&&editingId!==null){
+    const t=todos.find(x=>x.id===editingId);
+    if(t){
+      sel.value=cats.includes(t.cat)?t.cat:'__custom__';
+      if(!cats.includes(t.cat)){document.getElementById('bs-cat-custom').style.display='';document.getElementById('bs-cat-custom').value=t.cat;}
+      document.getElementById('bs-task').value=t.task||'';
+      document.getElementById('bs-company').value=t.company||'';
+      document.getElementById('bs-person').value=t.person||'';
+      document.getElementById('bs-priority').value=t.priority||'mid';
+      document.getElementById('bs-due').value=t.due||'';
+    }
+    document.getElementById('bs-title').textContent='✏️ タスクを編集';
+  } else {
+    document.getElementById('bs-title').textContent='＋ タスクを追加';
+  }
+  document.getElementById('bs-overlay').style.display='block';
+  requestAnimationFrame(()=>{
+    document.getElementById('bs-overlay').classList.add('open');
+    document.getElementById('bottom-sheet').classList.add('open');
+  });
+}
+function closeBottomSheet(){
+  document.getElementById('bs-overlay').classList.remove('open');
+  document.getElementById('bottom-sheet').classList.remove('open');
+  setTimeout(()=>{document.getElementById('bs-overlay').style.display='none';},300);
+}
+function bsOnCatChange(){
+  const v=document.getElementById('bs-cat').value;
+  document.getElementById('bs-cat-custom').style.display=v==='__custom__'?'':'none';
+}
+function bsAddTodo(){
+  const selVal=document.getElementById('bs-cat').value;
+  const cat=selVal==='__custom__'?document.getElementById('bs-cat-custom').value.trim():selVal;
+  if(!cat){document.getElementById('bs-error').style.display='';return;}
+  document.getElementById('bs-error').style.display='none';
+  const task=document.getElementById('bs-task').value.trim();
+  const company=document.getElementById('bs-company').value.trim();
+  const person=document.getElementById('bs-person').value.trim();
+  const priority=document.getElementById('bs-priority').value;
+  const due=document.getElementById('bs-due').value;
+  if(editingId!==null){
+    const t=todos.find(x=>x.id===editingId);
+    if(t){t.title=cat;t.cat=cat;t.task=task;t.company=company;t.person=person;t.priority=priority;t.due=due;}
+    editingId=null;
+    save();render();closeBottomSheet();showToast('✅ タスクを更新しました');
+  } else {
+    const pid=nextId++;
+    todos.unshift({id:pid,title:cat,company,person,task,cat,priority,due,done:false,created:Date.now(),parentId:null,repeat:'',genie:false});
+    if(cat==='解約申請'){AUTO_SUBTASKS.forEach(st=>{todos.push({id:nextId++,title:st.name,company,person,task:'',url:st.url,cat:'解約申請',priority:'mid',due:'',done:false,created:Date.now(),parentId:pid,repeat:'',genie:false});});}
+    save();render();closeBottomSheet();showToast('✅ タスクを追加しました');
+  }
 }
 
 /* ─── 自動バックアップ ─── */
